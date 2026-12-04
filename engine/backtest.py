@@ -29,6 +29,8 @@ class BacktestConfig:
     slippage: float = 0.0          # glissement par exécution, en unités de prix
     commission_pct: float = 0.0    # commission par exécution, en % du montant
     allow_short: bool = True       # autoriser les ventes à découvert
+    rr: float = 0.0                # objectif = stop x rr quand aucun take profit n'est donné (0 = non)
+    reenter: bool = True           # après un stop/objectif, reprendre tout de suite la même position si le signal reste
 
 
 @dataclass
@@ -55,6 +57,8 @@ def run_backtest(candles: np.ndarray, signal: np.ndarray, cfg: BacktestConfig, t
     ts, op, hi, lo, cl = (candles[:, k].tolist() for k in range(5))
     sig = np.nan_to_num(np.asarray(signal, dtype=np.float64)).clip(-1, 1).round().astype(np.int8).tolist()
     half = cfg.spread / 2.0 + cfg.slippage
+    tp_pct = cfg.tp_pct if cfg.tp_pct > 0 else (cfg.sl_pct * cfg.rr if cfg.rr > 0 and cfg.sl_pct > 0 else 0.0)
+    blocked = 0        # sens interdit après un stop/objectif, tant que le signal n'a pas changé
     fee_rate = cfg.commission_pct / 100.0
 
     cash = cfg.capital
@@ -67,7 +71,9 @@ def run_backtest(candles: np.ndarray, signal: np.ndarray, cfg: BacktestConfig, t
     tick = max(1, n // 50)
 
     def close_position(price: float, when: float, reason: str) -> None:
-        nonlocal cash, pos
+        nonlocal cash, pos, blocked
+        if reason in ("stop", "objectif") and not cfg.reenter:
+            blocked = pos
         fill = price - half if pos == 1 else price + half  # sortie au mauvais côté du spread
         fee = abs(fill * size) * fee_rate
         pnl = (fill - entry) * size * pos - fee - entry_fee
@@ -80,13 +86,15 @@ def run_backtest(candles: np.ndarray, signal: np.ndarray, cfg: BacktestConfig, t
         want = sig[i - 1]  # décision prise à la clôture précédente
         if want == -1 and not cfg.allow_short:
             want = 0
+        if blocked and want != blocked:
+            blocked = 0
 
         # 1) Sortie ou retournement sur signal, à l'ouverture.
         if pos != 0 and want != pos:
             close_position(o, ts[i], "signal")
 
         # 2) Entrée à l'ouverture.
-        if pos == 0 and want != 0 and cash > 0:
+        if pos == 0 and want != 0 and want != blocked and cash > 0:
             fill = o + half if want == 1 else o - half
             if cfg.sl_pct > 0 and cfg.risk_pct > 0:
                 size = (cash * cfg.risk_pct / 100.0) / (fill * cfg.sl_pct / 100.0)
@@ -97,7 +105,7 @@ def run_backtest(candles: np.ndarray, signal: np.ndarray, cfg: BacktestConfig, t
                 entry_fee = abs(fill * size) * fee_rate
                 cash -= entry_fee
                 stop = fill * (1 - want * cfg.sl_pct / 100.0) if cfg.sl_pct > 0 else 0.0
-                target = fill * (1 + want * cfg.tp_pct / 100.0) if cfg.tp_pct > 0 else 0.0
+                target = fill * (1 + want * tp_pct / 100.0) if tp_pct > 0 else 0.0
 
         # 3) Stop loss / take profit pendant la bougie (stop prioritaire).
         if pos == 1:
@@ -148,6 +156,36 @@ def compute_metrics(equity: np.ndarray, trades: list[Trade], capital: float, tf:
         "perte_moyenne": float(losses.mean()) if len(losses) else 0.0,
         "esperance": float(pnls.mean()) if len(pnls) else 0.0,
         "frais_total": float(sum(t.fees for t in trades)),
+        "nb_gagnants": int(len(wins)),
+        "nb_perdants": int(len(losses)),
+        "meilleur_trade": float(pnls.max()) if len(pnls) else 0.0,
+        "pire_trade": float(pnls.min()) if len(pnls) else 0.0,
+        "serie_gagnante_max": _streak(pnls > 0),
+        "serie_perdante_max": _streak(pnls <= 0),
+        **_side_stats(trades, 1, "achat"),
+        **_side_stats(trades, -1, "vente"),
+    }
+
+
+def _streak(flags: np.ndarray) -> int:
+    """Plus longue suite de valeurs vraies (trades gagnants ou perdants d'affilée)."""
+    best = cur = 0
+    for f in flags.tolist():
+        cur = cur + 1 if f else 0
+        best = max(best, cur)
+    return best
+
+
+def _side_stats(trades: list[Trade], side: int, name: str) -> dict:
+    """Trades, gagnants, perdants et résultat pour un seul sens (achat ou vente)."""
+    p = np.array([t.pnl for t in trades if t.side == side], dtype=np.float64)
+    won = int((p > 0).sum())
+    return {
+        f"{name}_trades": int(len(p)),
+        f"{name}_gagnants": won,
+        f"{name}_perdants": int(len(p) - won),
+        f"{name}_taux_pct": float(won / len(p) * 100) if len(p) else 0.0,
+        f"{name}_profit": float(p.sum()) if len(p) else 0.0,
     }
 
 

@@ -594,7 +594,7 @@ export default function App(): JSX.Element {
           )}
           {mtab === 'trade' && (
             <div className="m-page">
-              <BottomPanel embedded config={current} session={session} replay={replay} goTo={(ts) => { setMtab('chart'); pane()?.goTo(ts) }} onMessage={message} />
+              <BottomPanel embedded config={current} session={session} replay={replay} goTo={(ts) => { setMtab('chart'); pane()?.goTo(ts) }} onMessage={message} onTrades={(t, f) => pane()?.showTrades(t, f)} />
             </div>
           )}
           {mtab === 'more' && (
@@ -892,7 +892,7 @@ export default function App(): JSX.Element {
             <UtcClock />
           </div>
 
-          <BottomPanel config={current} session={session} replay={replay} goTo={(ts) => pane()?.goTo(ts)} onMessage={message} />
+          <BottomPanel config={current} session={session} replay={replay} goTo={(ts) => pane()?.goTo(ts)} onMessage={message} onTrades={(t, f) => pane()?.showTrades(t, f)} />
         </div>
 
         <RightPanel tab={layout.side} width={Math.min(SIDE_MAX, Math.max(SIDE_MIN, layout.sideWidth))} items={settings.watchlist} current={current} session={session}

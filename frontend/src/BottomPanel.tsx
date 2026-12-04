@@ -3,6 +3,8 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 import { api, fmt, fmtDate, TF_MS } from './api'
 import type { PaneConfig, ReplayState } from './ChartPane'
 import type { TradingSession } from './session'
+import { loadCurrentRules, RulesEditor, type Rules } from './StrategyRules'
+import type { MarkTrade } from './backtestMarks'
 
 interface Props {
   config: PaneConfig
@@ -12,6 +14,8 @@ interface Props {
   onMessage: (text: string, kind?: 'error' | 'info') => void
   /** Version téléphone : panneau toujours ouvert, en pleine page. */
   embedded?: boolean
+  /** Dessine les trades d'un backtest sur le graphique (null = effacer). */
+  onTrades?: (trades: MarkTrade[] | null, focus?: number) => void
 }
 
 interface Builtin { id: string; label: string; params: Record<string, number> }
@@ -25,7 +29,7 @@ interface JournalRow { id: number; kind: string; source: string; symbol: string;
 const TABS = ['Testeur de stratégie', 'Trading', 'Éditeur de stratégies', 'Journal'] as const
 const CONFIG_FIELDS: [string, string, number][] = [
   ['capital', 'Capital', 10000], ['position_pct', 'Capital engagé %', 100], ['risk_pct', 'Risque par trade %', 0],
-  ['sl_pct', 'Stop loss %', 0], ['tp_pct', 'Take profit %', 0], ['spread', 'Spread (prix)', 0],
+  ['sl_pct', 'Stop loss %', 1], ['tp_pct', 'Take profit %', 0], ['rr', 'Objectif = stop ×', 2], ['spread', 'Spread (prix)', 0],
   ['slippage', 'Slippage (prix)', 0], ['commission_pct', 'Commission %', 0.1],
 ]
 const num = (v: string): number | null => (v.trim() === '' || Number.isNaN(Number(v.replace(',', '.'))) ? null : Number(v.replace(',', '.')))
@@ -95,7 +99,7 @@ function EquityCurve({ points }: { points: [number, number][] }): JSX.Element {
   return <canvas ref={ref} className="equity" />
 }
 
-export default function BottomPanel({ config, session, replay, goTo, onMessage, embedded }: Props): JSX.Element {
+export default function BottomPanel({ config, session, replay, goTo, onMessage, embedded, onTrades }: Props): JSX.Element {
   const [tab, setTab] = useState(embedded ? 1 : 0)
   const [opened, setOpen] = useState(() => loadPanel().open)
   const open = embedded || opened
@@ -211,7 +215,7 @@ export default function BottomPanel({ config, session, replay, goTo, onMessage, 
         )}
       </div>
       <div className="bottom-body" hidden={!open}>
-        <div hidden={tab !== 0} className="fill"><Backtest config={config} strategies={strategies} code={code} goTo={goTo} onMessage={onMessage} /></div>
+        <div hidden={tab !== 0} className="fill"><Backtest config={config} strategies={strategies} code={code} goTo={goTo} onMessage={onMessage} onTrades={onTrades} /></div>
         {tab === 1 && <Trading config={config} session={session} replay={replay} goTo={goTo} onMessage={onMessage} preset={preset} />}
         {tab === 2 && (
           <div className="editor">
@@ -251,9 +255,12 @@ export default function BottomPanel({ config, session, replay, goTo, onMessage, 
 }
 
 // ---------------------------------------------------------------- testeur de stratégie
-function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; code: string; goTo: (ts: number) => void; onMessage: Props['onMessage'] }): JSX.Element {
+function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; code: string; goTo: (ts: number) => void; onMessage: Props['onMessage']; onTrades?: Props['onTrades'] }): JSX.Element {
   const { config, strategies } = props
-  const [strategy, setStrategy] = useState('sma_cross')
+  const [strategy, setStrategy] = useState('rules')
+  const [rules, setRules] = useState<Rules>(loadCurrentRules)
+  const [onChart, setOnChart] = useState(true)
+  const [filter, setFilter] = useState<'all' | 'win' | 'loss' | 'long' | 'short'>('all')
   const [params, setParams] = useState<Record<string, string>>({})
   const [bars, setBars] = useState(5000)
   const [cfg, setCfg] = useState<Record<string, string>>(Object.fromEntries(CONFIG_FIELDS.map(([k, , d]) => [k, String(d)])))
@@ -278,7 +285,8 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
         config: { ...Object.fromEntries(Object.entries(cfg).map(([k, v]) => [k, num(v) ?? 0])), allow_short: allowShort },
         params: Object.fromEntries(Object.entries(params).map(([k, v]) => [k, num(v) ?? 0])),
       }
-      if (strategy === 'editor') body.code = props.code
+      if (strategy === 'rules') body.rules = rules
+      else if (strategy === 'editor') body.code = props.code
       else if (strategy.startsWith('custom:')) body.code = strategies?.custom.find((c) => `custom:${c.id}` === strategy)?.code
       else body.strategy = strategy
       const { job_id } = await api<{ job_id: string }>('/api/backtest', 'POST', body)
@@ -289,6 +297,7 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
           if (jobId.current !== job_id) return
           setJob(j)
           if (j.status !== 'running') window.clearInterval(timer.current)
+          if (j.status === 'done' && j.result) props.onTrades?.(onChartRef.current ? j.result.trades : null)
         } catch (e) {
           window.clearInterval(timer.current)
           setJob({ status: 'error', progress: 0, result: null, error: (e as Error).message })
@@ -298,6 +307,13 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
       setJob({ status: 'error', progress: 0, result: null, error: (e as Error).message })
     }
   }
+  // Les marques du graphique suivent la case « Afficher sur le graphique ».
+  const onChartRef = useRef(onChart)
+  onChartRef.current = onChart
+  const toggleChart = (on: boolean): void => {
+    setOnChart(on)
+    props.onTrades?.(on && job?.result ? job.result.trades : null)
+  }
   const cancel = (): void => { void api(`/api/backtest/${jobId.current}`, 'DELETE') }
 
   const m = job?.result?.metrics
@@ -306,7 +322,9 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
     ['Profit net', money('profit_net'), (m.profit_net ?? 0) >= 0 ? 'up' : 'down'],
     ['Rendement', `${fmt(m.rendement_pct as number, 2)} %`, (m.rendement_pct ?? 0) >= 0 ? 'up' : 'down'],
     ['Drawdown max', `${fmt(m.drawdown_max_pct as number, 2)} %`, 'down'],
-    ['Trades', String(m.nb_trades)],
+    ['Trades pris', String(m.nb_trades)],
+    ['Gagnants', String(m.nb_gagnants ?? 0), 'up'],
+    ['Perdants', String(m.nb_perdants ?? 0), 'down'],
     ['Taux de réussite', `${fmt(m.taux_reussite_pct as number, 1)} %`],
     ['Profit factor', m.profit_factor === null ? '∞' : fmt(m.profit_factor, 2)],
     ['Ratio de Sharpe', fmt(m.sharpe as number, 2)],
@@ -314,19 +332,30 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
     ['Perte moyenne', money('perte_moyenne'), 'down'],
     ['Espérance / trade', money('esperance')],
     ['Frais payés', money('frais_total')],
+    ['Meilleur trade', money('meilleur_trade'), 'up'],
+    ['Pire trade', money('pire_trade'), 'down'],
+    ['Gagnants d’affilée (max)', String(m.serie_gagnante_max ?? 0)],
+    ['Perdants d’affilée (max)', String(m.serie_perdante_max ?? 0)],
     ['Capital final', money('capital_final')],
   ] : []
+  const sides: [string, string][] = [['Achats (long)', 'achat'], ['Ventes (short)', 'vente']]
+  const all = job?.result?.trades ?? []
+  const shown = all.map((t, i) => ({ t, i })).filter(({ t }) =>
+    filter === 'all' || (filter === 'win' && t.pnl > 0) || (filter === 'loss' && t.pnl <= 0) || (filter === 'long' && t.side > 0) || (filter === 'short' && t.side < 0))
+  const REASON: Record<string, string> = { signal: 'signal', stop: 'stop loss', objectif: 'take profit', fin: 'fin du test' }
 
   return (
     <div className="backtest">
-      <div className="bt-form">
+      <div className={`bt-form${strategy === 'rules' ? ' with-rules' : ''}`}>
         <label className="wide">Stratégie
           <select value={strategy} onChange={(e) => setStrategy(e.target.value)}>
+            <option value="rules">Mes règles (sans code)</option>
             {strategies?.builtin.map((b) => <option key={b.id} value={b.id}>{b.label}</option>)}
             <option value="editor">Code de l’éditeur (Python)</option>
             {strategies?.custom.map((c) => <option key={c.id} value={`custom:${c.id}`}>Enregistrée : {c.name}</option>)}
           </select>
         </label>
+        {strategy === 'rules' && <RulesEditor rules={rules} onChange={setRules} />}
         {builtin && Object.keys(params).map((k) => (
           <label key={k}>{k}<input value={params[k]} onChange={(e) => setParams({ ...params, [k]: e.target.value })} /></label>
         ))}
@@ -355,24 +384,59 @@ function Backtest(props: { config: PaneConfig; strategies: StrategyList | null; 
             <div className="cards">
               {cards.map(([label, value, cls]) => <div key={label} className="card"><small>{label}</small><b className={cls}>{value}</b></div>)}
             </div>
+            <table className="side-table">
+              <thead><tr><th>Sens</th><th>Trades</th><th>Gagnants</th><th>Perdants</th><th>Réussite</th><th>Résultat</th></tr></thead>
+              <tbody>
+                {sides.map(([label, k]) => (
+                  <tr key={k}>
+                    <td className={k === 'achat' ? 'up' : 'down'}>{label}</td>
+                    <td>{String(m?.[`${k}_trades`] ?? 0)}</td>
+                    <td className="up">{String(m?.[`${k}_gagnants`] ?? 0)}</td>
+                    <td className="down">{String(m?.[`${k}_perdants`] ?? 0)}</td>
+                    <td>{fmt(m?.[`${k}_taux_pct`] as number, 1)} %</td>
+                    <td className={(m?.[`${k}_profit`] ?? 0) >= 0 ? 'up' : 'down'}>{fmt(m?.[`${k}_profit`] as number, 2)}</td>
+                  </tr>
+                ))}
+                <tr className="total">
+                  <td>Total</td><td>{String(m?.nb_trades ?? 0)}</td><td className="up">{String(m?.nb_gagnants ?? 0)}</td>
+                  <td className="down">{String(m?.nb_perdants ?? 0)}</td><td>{fmt(m?.taux_reussite_pct as number, 1)} %</td>
+                  <td className={(m?.profit_net ?? 0) >= 0 ? 'up' : 'down'}>{fmt(m?.profit_net as number, 2)}</td>
+                </tr>
+              </tbody>
+            </table>
             <EquityCurve points={job.result.equity} />
-            <small className="muted">{job.result.bars.toLocaleString('fr-FR')} bougies calculées en {job.result.duration_ms} ms · clique sur un trade pour l’afficher sur le graphique</small>
+            <div className="bt-tools">
+              <label className="check"><input type="checkbox" checked={onChart} onChange={(e) => toggleChart(e.target.checked)} />Afficher les entrées et sorties sur le graphique</label>
+              <select value={filter} onChange={(e) => setFilter(e.target.value as typeof filter)} title="Filtrer la liste">
+                <option value="all">Tous les trades ({all.length})</option>
+                <option value="win">Gagnants ({all.filter((t) => t.pnl > 0).length})</option>
+                <option value="loss">Perdants ({all.filter((t) => t.pnl <= 0).length})</option>
+                <option value="long">Achats ({all.filter((t) => t.side > 0).length})</option>
+                <option value="short">Ventes ({all.filter((t) => t.side < 0).length})</option>
+              </select>
+            </div>
+            <small className="muted">{job.result.bars.toLocaleString('fr-FR')} bougies calculées en {job.result.duration_ms} ms · ▲ entrée d’achat, ▼ entrée de vente, rond vert = gagnant, rouge = perdant · clique sur un trade pour le voir sur le graphique</small>
             <div className="table-wrap">
               <table>
-                <thead><tr><th>Sens</th><th>Entrée</th><th>Prix</th><th>Sortie</th><th>Prix</th><th>Motif</th><th>Frais</th><th>Résultat</th></tr></thead>
+                <thead><tr><th>N°</th><th>Résultat</th><th>Sens</th><th>Entrée</th><th>Prix</th><th>Sortie</th><th>Prix</th><th>Motif</th><th>Frais</th><th>Gain / perte</th></tr></thead>
                 <tbody>
-                  {job.result.trades.slice(-400).reverse().map((t, i) => (
-                    <tr key={i} onClick={() => props.goTo(t.entry_time)}>
+                  {shown.slice(-400).reverse().map(({ t, i }) => (
+                    <tr key={i} onClick={() => {
+                      if (onChart) props.onTrades?.(all, i)
+                      props.goTo(t.entry_time)
+                    }}>
+                      <td>{i + 1}</td>
+                      <td className={t.pnl > 0 ? 'up' : 'down'}>{t.pnl > 0 ? 'Gagnant' : 'Perdant'}</td>
                       <td className={t.side > 0 ? 'up' : 'down'}>{t.side > 0 ? 'Achat' : 'Vente'}</td>
                       <td>{fmtDate(t.entry_time)}</td><td>{fmt(t.entry_price, config.precision)}</td>
                       <td>{fmtDate(t.exit_time)}</td><td>{fmt(t.exit_price, config.precision)}</td>
-                      <td>{t.reason}</td><td>{fmt(t.fees, 2)}</td>
+                      <td>{REASON[t.reason] ?? t.reason}</td><td>{fmt(t.fees, 2)}</td>
                       <td className={t.pnl >= 0 ? 'up' : 'down'}>{fmt(t.pnl, 2)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              {job.result.trades.length > 400 && <small className="muted">400 derniers trades affichés sur {job.result.trades.length}.</small>}
+              {shown.length > 400 && <small className="muted">400 derniers trades affichés sur {shown.length}.</small>}
             </div>
           </>
         )}

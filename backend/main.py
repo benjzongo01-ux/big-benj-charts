@@ -18,7 +18,7 @@ from fastapi.responses import FileResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from connectors import REGISTRY, TF_SECONDS, ConnectorError, get_connector, tf_ms
-from engine import BUILTIN, TEMPLATE, BacktestConfig, run_backtest, run_custom
+from engine import BUILTIN, TEMPLATE, BacktestConfig, run_backtest, run_custom, run_rules
 
 from . import alerts, auth, db
 from .config import (ALLOW_CUSTOM_CODE, AUTH_REQUIRED, FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_ENABLED, FIREBASE_WEB,
@@ -217,12 +217,16 @@ async def backtest_start(payload: dict = Body(...), user_id: auth.UserId = User)
                 raise ValueError("Pas assez de données sur cette période (50 bougies minimum).")
             job["progress"] = 0.1
             fields = BacktestConfig.__dataclass_fields__
-            cfg = BacktestConfig(**{k: (bool(v) if k == "allow_short" else float(v))
+            cfg = BacktestConfig(**{k: (bool(v) if k in ("allow_short", "reenter") else float(v))
                                     for k, v in (payload.get("config") or {}).items() if k in fields})
+            if payload.get("rules"):
+                cfg.reenter = False  # règles : une entrée par signal, pas de ré-entrée juste après un stop
             params = payload.get("params") or {}
 
             def compute() -> dict:
-                if payload.get("code"):
+                if payload.get("rules"):
+                    signal = run_rules(payload["rules"], data)
+                elif payload.get("code"):
                     if not ALLOW_CUSTOM_CODE:
                         raise ValueError("Les stratégies Python personnalisées sont désactivées sur ce serveur.")
                     signal = run_custom(payload["code"], data, params)

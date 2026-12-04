@@ -504,3 +504,34 @@ button svg { flex: none; }
 @keyframes ring-shake { 0%, 100% { transform: rotate(0); } 25% { transform: rotate(-16deg); } 75% { transform: rotate(16deg); } }
 .ring-text { font-size: 14px; }
 .ring-stop { width: 100%; padding: 12px; font-size: 16px; margin-top: 6px; }
+
+/* ---------- stratégie à règles (sans code) */
+.bt-form.with-rules { width: 380px; }
+.rules { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 8px; }
+.r-top { display: flex; gap: 6px; }
+.r-top select { flex: 1; min-width: 0; }
+.r-top button { flex: none; padding: 5px 8px; border: 1px solid var(--border); }
+.r-group { border: 1px solid var(--border); border-radius: 6px; padding: 6px; display: flex; flex-direction: column; gap: 6px; }
+.r-long { border-left: 3px solid #26a69a; }
+.r-short { border-left: 3px solid #ef5350; }
+.r-exit_long, .r-exit_short { border-style: dashed; }
+.r-head { display: flex; align-items: baseline; justify-content: space-between; gap: 6px; }
+.r-head small { color: var(--muted); font-size: 11px; }
+.r-cond { background: var(--bg); border-radius: 5px; padding: 5px; display: flex; flex-direction: column; gap: 4px; }
+.r-operand { display: flex; gap: 4px; }
+.r-operand select { flex: 1; min-width: 0; }
+.r-operand input { width: 64px !important; flex: none; }
+.r-op { display: flex; gap: 4px; align-items: center; }
+.r-op select { flex: 1; min-width: 0; color: var(--accent, #2962ff) !important; }
+.r-op button.icon { width: 26px; height: 26px; padding: 0; flex: none; }
+.r-add { border: 1px dashed var(--border); padding: 5px; color: var(--muted); }
+.r-add:hover { color: var(--text); }
+.r-text { font-size: 12px; color: var(--muted); background: var(--bg); border-radius: 5px; padding: 6px 8px; }
+.r-text p { margin: 2px 0; }
+.side-table { width: 100%; border-collapse: collapse; font-size: 12px; font-variant-numeric: tabular-nums; }
+.side-table th, .side-table td { padding: 4px 8px; text-align: right; border-bottom: 1px solid var(--border); }
+.side-table th:first-child, .side-table td:first-child { text-align: left; }
+.side-table tr.total td { font-weight: 600; }
+.bt-tools { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; font-size: 12px; }
+.bt-tools label.check { display: flex; align-items: center; gap: 6px; }
+@media (max-width: 760px) { .bt-form.with-rules { width: 100%; } }

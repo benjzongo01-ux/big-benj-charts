@@ -11,6 +11,7 @@ import { alerts, quotes, type PaneConfig } from './stores'
 import {
   DEFAULT_PROPS, drawData, drawProps, INLINE_TEXT_TOOLS, libraryStyles, pathName, POSITION_TOOLS, positionPoints, selectedDrawings, type DrawProps,
 } from './tvtools'
+import { BT_OVERLAY, marks, registerBacktestMarks, type MarkTrade } from './backtestMarks'
 
 export type { PaneConfig }
 
@@ -65,6 +66,8 @@ export interface PaneHandle {
   /** Replay : attendre un clic sur la bougie passée où revenir (nouvel appel = annuler). */
   pickRewind: () => void
   setSpeed: (barsPerSecond: number) => void
+  /** Trades d'un backtest à dessiner (null = effacer) ; `focus` = indice du trade à mettre en avant. */
+  showTrades: (trades: MarkTrade[] | null, focus?: number) => void
 }
 
 interface Props {
@@ -272,8 +275,10 @@ const ChartPane = forwardRef<PaneHandle, Props>(function ChartPane(props, ref) {
   // ---------------------------------------------------------------- création du graphique
   useEffect(() => {
     registerTools()
+    registerBacktestMarks()
     const c = init(box.current!, { locale: 'fr-FR' })!
     chart.current = c
+    marks.data = () => c.getDataList()
     c.setOffsetRightDistance(80)
     c.setPaneOptions({ id: 'candle_pane', minHeight: 180 }) // le prix garde toujours la place principale
     props.initialIndicators.forEach((id) => {
@@ -791,6 +796,10 @@ const ChartPane = forwardRef<PaneHandle, Props>(function ChartPane(props, ref) {
   useEffect(() => {
     let dead = false
     wipeDrawings()
+    // Les trades d'un backtest appartiennent à leur paire : ils disparaissent quand on en change.
+    marks.trades = []
+    marks.focus = -1
+    chart.current?.removeOverlay({ groupId: 'bt' })
     window.clearTimeout(saveTimer.current)
     pendingSave.current = null
     snapshot.current = '[]'
@@ -1206,6 +1215,17 @@ const ChartPane = forwardRef<PaneHandle, Props>(function ChartPane(props, ref) {
       if (!stepOnce()) cb.current.onMessage('Fin des données du replay.', 'info')
       if (!hovering.current) showLast()
       notify(true)
+    },
+    showTrades: (list, focus = -1) => {
+      const c = chart.current
+      if (!c) return
+      marks.trades = list ?? []
+      marks.focus = focus
+      c.removeOverlay({ groupId: 'bt' })
+      if (!marks.trades.length) return
+      const d = c.getDataList()
+      const last = d[d.length - 1]
+      c.createOverlay({ name: BT_OVERLAY, groupId: 'bt', lock: true, points: [{ timestamp: last?.timestamp ?? Date.now(), value: last?.close ?? 0 }] })
     },
     setSpeed: (v) => {
       replay.current.speed = v

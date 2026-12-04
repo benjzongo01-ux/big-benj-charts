@@ -121,3 +121,43 @@ def test_resample_et_nettoyage():
     assert len(out) == 2 and out[0, 1] == 1 and out[0, 4] == 5 and out[0, 2] == 5 and out[0, 5] == 5
     dup = np.vstack([rows, rows[-1:]])
     assert len(clean(dup)) == 8
+
+
+# ---------------------------------------------------------------- stratégie à règles (sans code)
+from engine import run_rules  # noqa: E402
+
+
+def test_regles_croisement_et_bilan_par_sens():
+    # Le prix monte puis descend : la clôture croise sa moyenne à la hausse puis à la baisse.
+    closes = [100.0] * 5 + [101, 103, 106, 110, 115, 118, 116, 112, 107, 101, 96, 92, 90, 89, 88]
+    data = candles(closes)
+    rules = {
+        "long": [{"a": {"kind": "close"}, "op": "cross_up", "b": {"kind": "sma", "period": 3}}],
+        "short": [{"a": {"kind": "close"}, "op": "cross_down", "b": {"kind": "sma", "period": 3}}],
+    }
+    sig = run_rules(rules, data)
+    assert set(np.unique(sig)) <= {-1.0, 0.0, 1.0}
+    assert 1.0 in sig and -1.0 in sig
+    res = run_backtest(data, sig, BacktestConfig(capital=1000, reenter=False))
+    m = res["metrics"]
+    assert m["achat_trades"] >= 1 and m["vente_trades"] >= 1
+    assert m["nb_gagnants"] + m["nb_perdants"] == m["nb_trades"]
+    assert m["achat_trades"] + m["vente_trades"] == m["nb_trades"]
+
+
+def test_regles_invalides():
+    data = candles([100.0] * 30)
+    with pytest.raises(ValueError):
+        run_rules({"long": [], "short": []}, data)
+    with pytest.raises(ValueError):
+        run_rules({"long": [{"a": {"kind": "inconnu"}, "op": "gt", "b": {"kind": "value", "value": 1}}]}, data)
+
+
+def test_pas_de_reentree_apres_stop():
+    # Achat demandé en permanence ; le stop est touché à la bougie 2 : sans ré-entrée, un seul trade.
+    data = candles([100, 100, 100, 100, 100], lows=[100, 100, 90, 100, 100])
+    sig = np.ones(5)
+    res = run_backtest(data, sig, BacktestConfig(capital=1000, sl_pct=5, reenter=False))
+    assert [t["reason"] for t in res["trades"]] == ["stop"]
+    res = run_backtest(data, sig, BacktestConfig(capital=1000, sl_pct=5))
+    assert [t["reason"] for t in res["trades"]] == ["stop", "fin"]  # comportement d'origine conservé
