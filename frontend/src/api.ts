@@ -86,6 +86,20 @@ export async function api<T>(path: string, method = 'GET', body?: unknown): Prom
   return (await r.json()) as T
 }
 
+/** Télécharge un fichier protégé (jeton dans l'en-tête) et l'enregistre sur l'appareil. */
+export async function downloadFile(path: string, name: string): Promise<void> {
+  const r = await send(path, () => ({ headers: headers() }))
+  if (!r.ok) return fail(r)
+  const url = URL.createObjectURL(await r.blob())
+  const a = document.createElement('a')
+  a.href = url
+  a.download = name
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  window.setTimeout(() => URL.revokeObjectURL(url), 10_000)
+}
+
 /** Bougies au format binaire (float64 x 6 colonnes) : décodage instantané, sans JSON. */
 export async function fetchCandles(
   source: string, symbol: string, tf: string, opt: { start?: number; end?: number; limit?: number } = {},

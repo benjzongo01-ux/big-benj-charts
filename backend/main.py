@@ -11,7 +11,7 @@ import uuid
 from contextlib import asynccontextmanager, suppress
 
 import numpy as np
-from fastapi import Body, Depends, FastAPI, HTTPException, Query, WebSocket, WebSocketDisconnect
+from fastapi import Body, Depends, FastAPI, HTTPException, Query, Request, WebSocket, WebSocketDisconnect
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.middleware.gzip import GZipMiddleware
 from fastapi.responses import FileResponse, Response
@@ -20,7 +20,7 @@ from fastapi.staticfiles import StaticFiles
 from connectors import REGISTRY, TF_SECONDS, ConnectorError, get_connector, tf_ms
 from engine import BUILTIN, TEMPLATE, BacktestConfig, run_backtest, run_custom, run_rules
 
-from . import alerts, auth, db
+from . import alerts, auth, bridge, db
 from .config import (ALLOW_CUSTOM_CODE, AUTH_REQUIRED, FIREBASE_API_KEY, FIREBASE_AUTH_DOMAIN, FIREBASE_ENABLED, FIREBASE_WEB,
                      LOCAL_USER_ID, MAX_BARS, ROOT)
 from .store import get_candles
@@ -90,8 +90,10 @@ def auth_me(user_id: auth.UserId = User) -> dict:
 
 # ------------------------------------------------------------------ données
 @app.get("/api/sources")
-async def sources(_: int = User) -> list[dict]:
-    out = []
+async def sources(user_id: auth.UserId = User) -> list[dict]:
+    st = bridge.HUB.status(user_id)
+    out = [{"name": bridge.SOURCE, "label": st["broker"] or "Mon courtier (MT5)", "markets": ("forex", "matieres", "indices", "crypto"),
+            "available": st["connected"], "message": "" if st["connected"] else "Lance le Pont MT5 sur ton ordinateur."}]
     for c in REGISTRY.values():
         ok, why = c.available()
         out.append({"name": c.name, "label": c.label, "markets": c.markets, "available": ok, "message": why})
@@ -99,8 +101,10 @@ async def sources(_: int = User) -> list[dict]:
 
 
 @app.get("/api/symbols")
-async def symbols(source: str, _: int = User) -> list[dict]:
+async def symbols(source: str, user_id: auth.UserId = User) -> list[dict]:
     try:
+        if source == bridge.SOURCE:
+            return await bridge.BrokerConnector(user_id).symbols()
         return await get_connector(source).symbols()
     except ConnectorError as exc:
         raise _fail(exc) from exc
@@ -127,16 +131,18 @@ async def candles(source: str, symbol: str, tf: str, start: int | None = None, e
 @app.websocket("/ws/stream")
 async def stream(ws: WebSocket, source: str, symbol: str, tf: str, token: str | None = None) -> None:
     """Flux temps réel. Les mises à jour sont regroupées : un envoi toutes les 100 ms au maximum."""
-    if AUTH_REQUIRED and not await asyncio.to_thread(auth.identify, token):
+    user_id = await asyncio.to_thread(auth.identify, token) if token else None
+    if AUTH_REQUIRED and not user_id:
         await ws.close(code=4401)
         return
     await ws.accept()
+    feed = bridge.BrokerConnector(user_id or LOCAL_USER_ID) if source == bridge.SOURCE else get_connector(source)
     latest: list[float] | None = None
     dirty = asyncio.Event()
 
     async def reader() -> None:
         nonlocal latest
-        async for bar in get_connector(source).stream(symbol, tf):
+        async for bar in feed.stream(symbol, tf):
             latest = bar
             dirty.set()
 
@@ -271,6 +277,58 @@ async def backtest_cancel(job_id: str, user_id: auth.UserId = User) -> dict:
     if job and job["user_id"] == user_id:
         job["cancel"] = True
     return {"ok": True}
+
+
+# ------------------------------------------------------------------ pont courtier (MetaTrader 5)
+@app.get("/api/bridge")
+def bridge_status(user_id: auth.UserId = User) -> dict:
+    return {**bridge.HUB.status(user_id), "key": bridge.make_key(user_id)}
+
+
+@app.get("/api/bridge/download")
+def bridge_download(request: Request, user_id: auth.UserId = User) -> Response:
+    """Programme « Pont MT5 » prêt à lancer : la clé de l'utilisateur et l'adresse du site sont déjà dedans."""
+    import io
+    import json
+    import os
+    import zipfile
+
+    url = os.getenv("RENDER_EXTERNAL_URL") or str(request.base_url)
+
+    folder = ROOT / "bridge"
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
+        for f in folder.iterdir():
+            if f.is_file() and f.suffix in (".py", ".bat", ".txt"):
+                z.write(f, f"Pont-MT5/{f.name}")
+        z.writestr("Pont-MT5/config.json", json.dumps({"key": bridge.make_key(user_id), "url": url.rstrip("/")}, indent=2))
+    return Response(buf.getvalue(), media_type="application/zip",
+                    headers={"Content-Disposition": 'attachment; filename="Pont-MT5.zip"'})
+
+
+@app.websocket("/ws/bridge")
+async def bridge_ws(ws: WebSocket, key: str = "") -> None:
+    """Connexion du programme « Pont MT5 » d'un utilisateur."""
+    user_id = bridge.read_key(key)
+    if not user_id:
+        await ws.close(code=4401)
+        return
+    await ws.accept()
+    conn = None
+    try:
+        hello = await asyncio.wait_for(ws.receive_json(), 30)
+        if hello.get("type") != "hello":
+            await ws.close(code=4400)
+            return
+        conn = await bridge.HUB.attach(user_id, ws, hello)
+        await ws.send_json({"type": "welcome"})
+        while True:
+            bridge.HUB.on_message(user_id, conn, await ws.receive_json())
+    except (WebSocketDisconnect, RuntimeError, asyncio.TimeoutError):
+        pass
+    finally:
+        if conn:
+            bridge.HUB.detach(user_id, conn)
 
 
 # ------------------------------------------------------------------ sauvegardes

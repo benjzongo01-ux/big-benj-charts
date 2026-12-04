@@ -152,6 +152,14 @@ def _fr(value: float, digits: int) -> str:
 async def _prices(keys: set[tuple[str, str]], client: httpx.AsyncClient) -> dict[tuple[str, str], float]:
     """Dernier prix de chaque (source, symbole) qui porte une alerte active."""
     out: dict[tuple[str, str], float] = {}
+    from .bridge import HUB
+
+    by_user: dict[str, set[str]] = {}
+    for src, symbol in keys:
+        if src.startswith("broker:"):
+            by_user.setdefault(src[7:], set()).add(symbol)
+    for uid, syms in by_user.items():
+        await HUB.watch(uid, syms)
     spot = sorted(s for src, s in keys if src == "binance" and s not in FUTURES)
     if spot:
         for host in ("https://api.binance.com", "https://data-api.binance.vision"):
@@ -169,12 +177,21 @@ async def _prices(keys: set[tuple[str, str]], client: httpx.AsyncClient) -> dict
                 r = await client.get("https://fapi.binance.com/fapi/v1/ticker/price", params={"symbol": symbol})
                 r.raise_for_status()
                 out[(src, symbol)] = float(r.json()["price"])
+            elif src.startswith("broker:"):  # prix envoyés par le pont MT5 de cet utilisateur
+                price = HUB.last_price(src[7:], symbol)
+                if price is not None:
+                    out[(src, symbol)] = price
             elif src == "fx":
                 price, _ = await get_connector("fx").quote(symbol)  # type: ignore[attr-defined]
                 out[(src, symbol)] = price
         except Exception:
             continue  # source indisponible un instant : on réessaie au prochain tour
     return out
+
+
+def _key(user_id, a: dict) -> tuple[str, str]:
+    """Le prix d'un symbole du courtier est propre à chaque utilisateur (son pont, son courtier)."""
+    return (f"broker:{user_id}", a["symbol"]) if a["source"] == "broker" else (a["source"], a["symbol"])
 
 
 def _evaluate(prices: dict[tuple[str, str], float], last: dict[tuple[str, str], float]) -> list[tuple[object, dict, float]]:
@@ -184,7 +201,7 @@ def _evaluate(prices: dict[tuple[str, str], float], last: dict[tuple[str, str], 
         for user_id, items in _alerts.items():
             changed = False
             for a in items:
-                key = (a["source"], a["symbol"])
+                key = _key(user_id, a)
                 if not a.get("active") or key not in prices or key not in last:
                     continue
                 prev, price, level = last[key], prices[key], a["price"]
@@ -224,7 +241,7 @@ async def worker() -> None:
         while True:
             try:
                 with _lock:
-                    keys = {(a["source"], a["symbol"]) for items in _alerts.values() for a in items if a.get("active")}
+                    keys = {_key(uid, a) for uid, items in _alerts.items() for a in items if a.get("active")}
                 if keys:
                     prices = await _prices(keys, client)
                     hits = await asyncio.to_thread(_evaluate, prices, last)

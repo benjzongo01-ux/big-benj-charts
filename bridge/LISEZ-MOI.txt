@@ -1,0 +1,19 @@
+PONT MT5 - BIG BENJ CHARTS
+==========================
+
+A quoi ca sert : voir sur le site les bougies et les prix EXACTS de ton courtier
+(Exness, XM, IC Markets... tout courtier qui fonctionne avec MetaTrader 5).
+
+1. Installe MetaTrader 5 de ton courtier (sur son site) et connecte-toi a ton compte (reel ou demo).
+2. Double-clique sur « Lancer le pont.bat ». La premiere fois, il installe ce qu'il faut (une minute).
+3. Sur le site, choisis la source de ton courtier dans la recherche de symbole : ses paires apparaissent.
+
+Laisse MT5 et la fenetre du pont ouverts tant que tu veux voir les graphiques de ton courtier.
+Quand l'ordinateur est eteint, le site garde les bougies deja chargees mais ne recoit plus les nouvelles.
+
+Securite :
+- Ton mot de passe de trading reste dans MT5 : il n'est jamais envoye au site.
+- Le pont ne passe aucun ordre : il lit seulement les prix et les bougies.
+- Le fichier config.json contient ta cle personnelle : ne le partage pas.
+
+Pour changer de courtier : connecte MT5 a l'autre compte, puis relance le pont.

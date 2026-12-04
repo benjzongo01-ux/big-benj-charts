@@ -88,13 +88,18 @@ STORE = CandleStore()
 
 async def get_candles(user_id: int | str, source: str, symbol: str, tf: str, start_ms: int, end_ms: int) -> np.ndarray:
     """Bougies de la plage demandée. Ne télécharge que ce qui manque (avant et après ce qui est stocké)."""
-    connector = get_connector(source)
+    if source == "broker":
+        from .bridge import BrokerConnector  # bougies du courtier de CET utilisateur (via son pont MT5)
+
+        connector = BrokerConnector(user_id)
+    else:
+        connector = get_connector(source)
     step = tf_ms(tf)
     now = int(time.time() * 1000)
     end_ms = min(end_ms, now)
     if start_ms > end_ms:
         return EMPTY
-    key = (0 if SHARED_CANDLES else user_id, source, symbol, tf)
+    key = (0 if SHARED_CANDLES and source != "broker" else user_id, source, symbol, tf)
     async with STORE.lock(key):
         rows, meta = STORE.load(key)
         cov_start, cov_end = meta.get("start"), meta.get("end")

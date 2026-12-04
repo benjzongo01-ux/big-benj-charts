@@ -546,3 +546,12 @@ button svg { flex: none; }
 .session-menu label.check { justify-content: flex-start; }
 .session-menu small { color: var(--muted); font-size: 11px; }
 .session-menu button { border: 1px solid var(--border); padding: 5px; }
+
+/* Courtier (Pont MT5) */
+.broker { margin: 10px 12px; padding: 12px 14px; border: 1px solid var(--border); border-radius: 8px; background: var(--hover); display: flex; flex-direction: column; gap: 10px; }
+.broker-state { display: flex; align-items: center; gap: 8px; }
+.broker-state .dot { width: 9px; height: 9px; border-radius: 50%; background: #f23645; flex: none; }
+.broker.on .broker-state .dot { background: #089981; box-shadow: 0 0 0 3px rgba(8,153,129,.2); }
+.broker-steps { margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px; line-height: 1.4; }
+.broker-actions { display: flex; align-items: center; gap: 12px; flex-wrap: wrap; }
+.broker-actions .muted { color: var(--muted); font-size: 12px; }

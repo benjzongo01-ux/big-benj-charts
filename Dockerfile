@@ -14,6 +14,7 @@ RUN pip install --no-cache-dir -r requirements.txt
 COPY backend ./backend
 COPY connectors ./connectors
 COPY engine ./engine
+COPY bridge ./bridge
 COPY --from=web /web/dist ./frontend/dist
 EXPOSE 10000
 CMD ["sh", "-c", "uvicorn backend.main:app --host 0.0.0.0 --port ${PORT:-10000}"]

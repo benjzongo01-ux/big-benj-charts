@@ -1,6 +1,6 @@
 // Fenêtres : connexion, recherche de symbole, création ou modification d'une alerte.
-import { useEffect, useMemo, useState } from 'react'
-import { api, setToken, type SourceInfo, type SymbolInfo } from './api'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { api, downloadFile, setToken, type SourceInfo, type SymbolInfo } from './api'
 import { signInGoogle } from './google'
 import { CONDITION_LABEL, MARKET_LABEL, type AlertCondition, type PaneConfig, type WatchItem } from './stores'
 
@@ -70,6 +70,65 @@ export function Login({ onDone, google }: { onDone: () => void; google: boolean 
   )
 }
 
+// ---------------------------------------------------------------- courtier (Pont MT5)
+interface BridgeStatus { connected: boolean; broker?: string; server?: string; account?: string; symbols: number; seen?: number }
+
+/** Relier son courtier MT5 (Exness, XM, IC Markets…) : état de la connexion, téléchargement du pont, mode d'emploi. */
+export function BrokerPanel({ onStatus }: { onStatus?: (connected: boolean) => void }): JSX.Element {
+  const [st, setSt] = useState<BridgeStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  useEffect(() => {
+    let dead = false
+    let last: boolean | null = null
+    const poll = (): void => {
+      api<BridgeStatus>('/api/bridge').then((s) => {
+        if (dead) return
+        setSt(s)
+        if (s.connected !== last) { last = s.connected; onStatus?.(s.connected) }
+      }).catch(() => {})
+    }
+    poll()
+    const t = window.setInterval(poll, 4000)
+    return () => { dead = true; window.clearInterval(t) }
+  }, [onStatus])
+  const download = async (): Promise<void> => {
+    setBusy(true)
+    setError('')
+    try {
+      await downloadFile('/api/bridge/download', 'Pont-MT5.zip')
+    } catch (e) {
+      setError((e as Error).message)
+    } finally {
+      setBusy(false)
+    }
+  }
+  return (
+    <div className={`broker ${st?.connected ? 'on' : ''}`}>
+      <div className="broker-state">
+        <span className="dot" />
+        {st == null ? 'Vérification…' : st.connected
+          ? <span><b>{st.broker}</b> connecté · {st.server} · {st.account} · {st.symbols} symboles</span>
+          : <span>{st.broker ? <>Pont arrêté (dernier courtier : <b>{st.broker}</b>)</> : 'Aucun courtier connecté'}</span>}
+      </div>
+      {!st?.connected && (
+        <ol className="broker-steps">
+          <li>Installe <b>MetaTrader 5</b> depuis le site de ton courtier (Exness, XM, IC Markets…) et connecte-toi à ton compte, réel ou démo.</li>
+          <li>Télécharge le Pont MT5 ci-dessous, décompresse-le, puis double-clique sur <b>« Lancer le pont.bat »</b>.</li>
+          <li>Laisse MT5 et la fenêtre du pont ouverts : les paires de ton courtier s’affichent ici toutes seules.</li>
+        </ol>
+      )}
+      <div className="broker-actions">
+        <button className={st?.connected ? '' : 'primary'} disabled={busy} onClick={download}>
+          {busy ? 'Préparation…' : 'Télécharger le Pont MT5 (Windows)'}
+        </button>
+        <span className="muted">Ton mot de passe reste dans MT5. Le pont lit seulement les prix, il ne passe aucun ordre.</span>
+      </div>
+      {error && <div className="form-error">{error}</div>}
+    </div>
+  )
+}
+
 // ---------------------------------------------------------------- recherche de symbole
 export function SymbolSearch(props: {
   sources: SourceInfo[]; current: PaneConfig; watchlist: WatchItem[]
@@ -80,17 +139,22 @@ export function SymbolSearch(props: {
   const [list, setList] = useState<SymbolInfo[]>([])
   const [error, setError] = useState('')
   const info = props.sources.find((s) => s.name === source)
+  const isBroker = source === 'broker'
+  const [brokerOn, setBrokerOn] = useState<boolean | null>(null)
+  const onBroker = useCallback((on: boolean) => setBrokerOn(on), [])
+  const ready = isBroker ? brokerOn : info ? info.available : true
   useEffect(() => {
     let dead = false
     setList([])
     setError('')
-    if (info && !info.available) {
-      setError(info.message)
+    if (ready === null) return
+    if (!ready) {
+      if (!isBroker) setError(info?.message ?? '')
       return
     }
     api<SymbolInfo[]>(`/api/symbols?source=${source}`).then((l) => !dead && setList(l)).catch((e) => !dead && setError((e as Error).message))
     return () => { dead = true }
-  }, [source, info])
+  }, [source, info, ready, isBroker])
   const shown = useMemo(() => {
     const q = query.trim().toLowerCase()
     return (q ? list.filter((s) => s.symbol.toLowerCase().includes(q) || s.name.toLowerCase().includes(q)) : list).slice(0, 150)
@@ -107,13 +171,14 @@ export function SymbolSearch(props: {
         <div className="tabs">
           {props.sources.map((s) => (
             <button key={s.name} className={s.name === source ? 'on' : ''} onClick={() => setSource(s.name)} title={s.markets.map((m) => MARKET_LABEL[m] ?? m).join(', ')}>
-              {s.label}{!s.available && ' ⚠'}
+              {s.label}{!s.available && s.name !== 'broker' && ' ⚠'}
             </button>
           ))}
         </div>
         <div className="modal-list">
+          {isBroker && <BrokerPanel onStatus={onBroker} />}
           {error && <div className="empty">{error}</div>}
-          {!error && !shown.length && <div className="empty">{list.length ? 'Aucun résultat.' : 'Chargement…'}</div>}
+          {!error && !shown.length && ready !== false && <div className="empty">{list.length ? 'Aucun résultat.' : 'Chargement…'}</div>}
           {shown.map((s) => (
             <div key={s.symbol} className="row" onClick={() => props.onPick(s, source)}>
               <b>{s.symbol}</b><span>{s.name}</span><em>{MARKET_LABEL[s.market] ?? s.market}</em>
