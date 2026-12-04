@@ -1,7 +1,12 @@
-fastapi>=0.115
-uvicorn[standard]>=0.30
-numpy>=2.1
-httpx>=0.27
-websockets>=13
+# Versions figées : une mise à jour automatique de FastAPI a déjà empêché le serveur en ligne de démarrer.
+fastapi==0.162.7
+starlette==1.10.0
+pydantic==2.14.3
+uvicorn[standard]==0.54.0
+numpy==2.5.4
+httpx==0.28.1
+websockets==17.4
 pytest>=8
-firebase-admin>=6.5
+firebase-admin==7.8.0
+google-cloud-firestore==2.34.1
+opentelemetry-api==1.45.2
