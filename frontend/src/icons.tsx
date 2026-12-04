@@ -30,6 +30,7 @@ const P: Record<string, JSX.Element> = {
   trash: <path d="M4 7h16M9 7V4h6v3M6 7l1 13h10l1-13M10 11v6M14 11v6" />,
   search: <><circle cx="11" cy="11" r="7" /><path d="M21 21l-5-5" /></>,
   fx: <path d="M4 19c3 0 3-14 6-14M4 11h6M13 12l7 7M20 12l-7 7" />,
+  clock: <><circle cx="12" cy="12" r="8.5" /><path d="M12 7v5l3.5 2" /></>,
   alarm: <><circle cx="12" cy="13" r="7" /><path d="M12 9.5V13l2.5 1.5M5 4L2 7M19 4l3 3" /></>,
   rewind: <path d="M11 6l-8 6 8 6zM21 6l-8 6 8 6z" />,
   undo: <path d="M9 14L4 9l5-5M4 9h10a6 6 0 010 12h-3" />,

@@ -11,6 +11,7 @@ import { alerts, quotes, type PaneConfig } from './stores'
 import {
   DEFAULT_PROPS, drawData, drawProps, INLINE_TEXT_TOOLS, libraryStyles, pathName, POSITION_TOOLS, positionPoints, selectedDrawings, type DrawProps,
 } from './tvtools'
+import { registerSessionZone, SESSION_OVERLAY, sessionData } from './sessionZone'
 import { BT_OVERLAY, marks, registerBacktestMarks, type MarkTrade } from './backtestMarks'
 
 export type { PaneConfig }
@@ -276,6 +277,7 @@ const ChartPane = forwardRef<PaneHandle, Props>(function ChartPane(props, ref) {
   useEffect(() => {
     registerTools()
     registerBacktestMarks()
+    registerSessionZone()
     const c = init(box.current!, { locale: 'fr-FR' })!
     chart.current = c
     marks.data = () => c.getDataList()
@@ -295,9 +297,16 @@ const ChartPane = forwardRef<PaneHandle, Props>(function ChartPane(props, ref) {
         showLast()
       }
     })
+    // Zone de séance (9h–16h par défaut), sur tous les graphiques, replay compris.
+    const zoneId = c.createOverlay({ name: SESSION_OVERLAY, lock: true, points: [{ timestamp: 0, value: 0 }] }) as string | null
+    if (zoneId) sessionData.set(zoneId, () => c.getDataList())
+    const redrawZone = (): void => { if (zoneId) c.overrideOverlay({ id: zoneId, points: [{ timestamp: 0, value: 0 }] }) }
+    window.addEventListener('bbc-session', redrawZone)
     const ro = new ResizeObserver(() => c.resize())
     ro.observe(box.current!)
     return () => {
+      window.removeEventListener('bbc-session', redrawZone)
+      if (zoneId) sessionData.delete(zoneId)
       ro.disconnect()
       dispose(box.current!)
       indicatorPanes.current.clear()

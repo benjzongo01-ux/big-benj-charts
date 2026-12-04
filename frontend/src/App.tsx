@@ -10,6 +10,7 @@ import { initPush } from './push'
 import { DEFAULT_FAVORITES, EMOJIS, FAVORITES_VERSION, findTool, GROUP_ICON, INDICATORS, TOOL_GROUPS, TOOL_ICON } from './overlays'
 import RightPanel, { Alerts, Notices, Orders, Sessions, SIDE_MAX, SIDE_MIN, Watch, type SideTab } from './RightPanel'
 import { TradingSession } from './session'
+import { saveSession, session as zone } from './sessionZone'
 import { alerts, history, loadPref, savePref, type Alert, type HistoryEntry, type PaneConfig, type WatchItem } from './stores'
 
 interface Settings {
@@ -110,6 +111,35 @@ function useMobile(): boolean {
 }
 
 type MobileTab = 'watch' | 'chart' | 'trade' | 'more'
+
+const HOURS = Array.from({ length: 24 }, (_, h) => h)
+
+/** Bouton « Séance » : zone 9h–16h (réglable) affichée sur tous les graphiques. */
+function SessionButton(): JSX.Element {
+  const [, refresh] = useState(0)
+  const [open, setOpen] = useState(false)
+  const set = (next: Partial<typeof zone>): void => {
+    saveSession(next)
+    refresh((n) => n + 1)
+  }
+  return (
+    <div className="session-btn">
+      <button className={zone.on ? 'on' : ''} onClick={() => setOpen(!open)}
+        title="Zone de séance sur tous les graphiques : les bougies hors de ces heures sont assombries">
+        <Icon name="clock" size={16} /> {zone.start}h–{zone.end}h
+      </button>
+      {open && (
+        <div className="session-menu" onMouseLeave={() => setOpen(false)}>
+          <label className="check"><input type="checkbox" checked={zone.on} onChange={(e) => set({ on: e.target.checked })} />Afficher la séance sur les graphiques</label>
+          <label>De <select value={zone.start} onChange={(e) => set({ start: Number(e.target.value) })}>{HOURS.map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
+          <label>à <select value={zone.end} onChange={(e) => set({ end: Number(e.target.value) })}>{HOURS.map((h) => <option key={h} value={h}>{h}h</option>)}</select></label>
+          <small>Heure du graphique ({Intl.DateTimeFormat().resolvedOptions().timeZone}). 9h–16h : Londres + New York.</small>
+          <button onClick={() => { set({ start: 9, end: 16, on: true }); setOpen(false) }}>Revenir à 9h–16h</button>
+        </div>
+      )}
+    </div>
+  )
+}
 
 /** Heure UTC en direct (une mise à jour par seconde, isolée du reste de l'écran). */
 function UtcClock(): JSX.Element {
@@ -684,6 +714,7 @@ export default function App(): JSX.Element {
                 <div className="m-list m-menu">
                   <button onClick={() => { setSheet(null); if (replay.active || replay.picking) toggleReplay(); else setReplayOpen(true); setMtab('chart') }}><Icon name="rewind" />{replay.active ? 'Arrêter le replay' : 'Replay'}</button>
                   <button onClick={() => { redo(); setSheet(null) }} disabled={!history.canRedo}><Icon name="redo" />Rétablir</button>
+                  <button onClick={() => { saveSession({ on: !zone.on }); setSheet(null) }}><Icon name="clock" />{zone.on ? `Masquer la séance ${zone.start}h–${zone.end}h` : `Afficher la séance ${zone.start}h–${zone.end}h`}</button>
                   <button onClick={() => { pane()?.screenshot(); setSheet(null) }}><Icon name="camera" />Capture du graphique</button>
                   <button onClick={() => { update({ theme: settings.theme === 'dark' ? 'light' : 'dark' }); setSheet(null) }}>
                     <Icon name={settings.theme === 'dark' ? 'sun' : 'moon'} />Thème {settings.theme === 'dark' ? 'clair' : 'sombre'}
@@ -746,6 +777,7 @@ export default function App(): JSX.Element {
         <button className={replayOpen || replay.active ? 'on' : ''} onClick={toggleReplay} title={replay.active ? 'Arrêter le replay et revenir au temps réel' : 'Rejouer le marché bougie par bougie'}>
           <Icon name="rewind" size={16} /> Replay
         </button>
+        <SessionButton />
         <span className="vsep" />
         <button className="icon" onClick={undo} disabled={!history.canUndo} title="Annuler (Ctrl+Z)"><Icon name="undo" /></button>
         <button className="icon" onClick={redo} disabled={!history.canRedo} title="Rétablir (Ctrl+Y)"><Icon name="redo" /></button>
