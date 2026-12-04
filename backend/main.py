@@ -300,13 +300,9 @@ def bridge_download(request: Request, user_id: auth.UserId = User) -> Response:
     with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
         for f in folder.iterdir():
             if f.is_file() and f.suffix in (".py", ".bat", ".txt"):
-                text = f.read_text(encoding="utf-8").replace("
-", "
-")
+                text = f.read_text(encoding="utf-8").replace("\r\n", "\n")
                 if f.suffix != ".py":   # fins de ligne Windows pour le .bat et le mode d'emploi
-                    text = text.replace("
-", "
-")
+                    text = text.replace("\n", "\r\n")
                 z.writestr(f"Pont-MT5/{f.name}", text.encode("utf-8"))
         z.writestr("Pont-MT5/config.json", json.dumps({"key": bridge.make_key(user_id), "url": url.rstrip("/")}, indent=2))
     return Response(buf.getvalue(), media_type="application/zip",
